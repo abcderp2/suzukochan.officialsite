@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import base64
 import hashlib
 import html.parser
@@ -56,6 +57,13 @@ DISALLOWED_CSP_VALUES = {
     "data:",
     "http:",
     "https:",
+}
+
+IGNORED_META_CSP_DIRECTIVES = {
+    "frame-ancestors",
+    "report-uri",
+    "report-to",
+    "sandbox",
 }
 
 DISALLOWED_TEXT_PATTERNS = (
@@ -272,7 +280,15 @@ def check_csp(path: Path, parser: SiteParser, text: str, reporter: Reporter) -> 
 
     expected_scripts = {script_hash(block) for block in parser.json_ld} or {"'none'"}
     if policy.get("script-src") != expected_scripts:
-        reporter.error(f"{name}: CSP script-src must match JSON-LD hash or be 'none'")
+        expected_value = " ".join(sorted(expected_scripts))
+        reporter.error(
+            f"{name}: CSP script-src must be {expected_value} (computed from JSON-LD)"
+        )
+
+    for directive in sorted(IGNORED_META_CSP_DIRECTIVES & set(policy)):
+        reporter.error(
+            f"{name}: CSP {directive} is ignored in <meta> CSP; configure HTTP response headers instead"
+        )
 
     if "upgrade-insecure-requests" not in policy:
         reporter.error(f"{name}: CSP upgrade-insecure-requests is required")
@@ -1067,7 +1083,30 @@ def check_bilingual_pages(reporter: Reporter) -> None:
         reporter.error("index.html and en.html: external links do not match")
 
 
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--print-csp-hashes",
+        action="store_true",
+        help="print the expected CSP script-src value computed from each HTML file's JSON-LD and exit",
+    )
+    return parser.parse_args()
+
+
+def print_csp_hashes() -> int:
+    for path in sorted(ROOT.rglob("*.html")):
+        parser = SiteParser()
+        parser.feed(path.read_text(encoding="utf-8"))
+        expected_scripts = {script_hash(block) for block in parser.json_ld} or {"'none'"}
+        print(f"{relative(path)}: script-src {' '.join(sorted(expected_scripts))}")
+    return 0
+
+
 def main() -> int:
+    args = parse_args()
+    if args.print_csp_hashes:
+        return print_csp_hashes()
+
     reporter = Reporter()
 
     for path in sorted(ROOT.rglob("*.html")):

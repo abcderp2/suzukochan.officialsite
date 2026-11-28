@@ -36,6 +36,7 @@ jobs:
           umask 077
           git init .
           git remote add origin "${SERVER_URL}/${REPOSITORY}.git"
+          # Personal repo assumption: pull_request runs check out branches from this repository (origin), not external forks.
           if [ "${EVENT_NAME}" = "pull_request" ]; then
             REF="refs/heads/${HEAD_REF}"
             EXPECTED_SHA="${HEAD_SHA}"

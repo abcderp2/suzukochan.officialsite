@@ -194,6 +194,8 @@ AIは提案だけで止まらず、利用できる権限とツールの範囲で
 
 一時作業ブランチに複数コミットがあっても、mainでは一つのSquashコミットにまとめます。これにより、一回のRevertで今回の変更全体を戻せます。
 
+今後の作業ブランチが増え続けないよう、GitHubリポジトリ設定（Settings → General → Pull Requests）で「Automatically delete head branches」を有効にして運用します。これによりPRのマージ完了後にPR元の作業ブランチ（`work/...`等）のみ自動削除されますが、PR対象ではない`backup/`ブランチは自動削除されず残ります。削除された作業ブランチを後から参照・再利用したい場合は、該当PR画面の「Restore branch」ボタンで復元できます。なお、過去の既存ブランチは削除・変更せずそのまま保持します。
+
 AIがプルリクエストを作れず、権利者がmainへの直接反映を明示した場合だけ、復旧用ブランチを作成し、事前検査に成功した変更を一つのコミットとしてmainへ反映します。
 
 ## 10. ブランチ名
@@ -224,6 +226,7 @@ AIがGitHubへ直接反映できない場合は、最新のmainから作業ブ�
 - ChecksまたはActionsが成功している
 - 追加課金、外部依存、認証情報が差分に含まれていない
 - mainへの反映方法がSquash and mergeになっている
+- 「Automatically delete head branches」によりPRマージ後にPR元ブランチのみ自動削除される（`backup/`ブランチは残る。必要時はPR画面の「Restore branch」で復元可能）
 
 反映後に公式サイトを開き、トップページ、画像、リンク、スマートフォン幅、404ページを確認します。
 
@@ -250,7 +253,11 @@ python3 -I scripts/security_audit.py --history
 
 `-I`はPythonを隔離モードで実行し、利用者環境の設定や追加パッケージの影響を減らします。
 
-`index.html`または`en.html`内の`<script type="application/ld+json">`を変更した際は、同じファイルの`<meta http-equiv="Content-Security-Policy" ...>`内`script-src`の`'sha256-...'`ハッシュ値を、JSON-LDスクリプト内容から計算した正しい値へ同期してください。`python3 -I scripts/check_site.py`がJSON-LDの内容とCSPハッシュを動的に照合し、不一致があればエラーを出力します。
+`index.html`または`en.html`内の`<script type="application/ld+json">`を変更した際は、同じファイルの`<meta http-equiv="Content-Security-Policy" ...>`内`script-src`の`'sha256-...'`ハッシュ値を、JSON-LDスクリプト内容から計算した正しい値へ同期してください。`python3 -I scripts/check_site.py`がJSON-LDの内容とCSPハッシュを動的に照合し、不一致があれば期待される`'sha256-...'`値をエラーメッセージへ表示します。事前に値を確認したい場合は、読み取り専用の`python3 -I scripts/check_site.py --print-csp-hashes`でも算出結果を表示できます。
+
+GitHub Pagesの仕様上、HTTPレスポンスヘッダーを制御できないため、`<meta http-equiv="Content-Security-Policy">`では`frame-ancestors`、`report-uri`、`report-to`、`sandbox`などがブラウザに無視されます。これらの無効なディレクティブや、`<meta http-equiv>`で代替できないHTTPヘッダー擬似指定（`Permissions-Policy`、`X-Frame-Options`、`Strict-Transport-Security`、`X-Content-Type-Options`等）をHTMLへ追加しないでください（CSP検証は`scripts/check_site.py`に一本化し、無効な`http-equiv`指定は`scripts/check_static_headers.py`で検出します。詳細は`SECURITY.md`を参照）。
+
+なお、`check-site.yml`および`security-audit.yml`の`pull_request`チェックアウト処理（`refs/heads/${HEAD_REF}`）は、外部フォークからのPRを想定せず同一リポジトリ内のPRを前提としています。
 
 検査スクリプトは読み取り専用です。ファイルの自動修正、コミット、プッシュ、マージを行いません。エラーが一件でもあれば終了コード1を返し、mainへ反映しません。
 
@@ -302,7 +309,7 @@ python3 -m http.server 8000
 
 マージ後に検査または公開確認が失敗した場合は、対象のSquashコミットをRevertするコミットを作成し、再度検査と公開確認を行います。
 
-復旧用ブランチは変更前のmainを指すだけのブランチで、公開には使用しません。復旧用ブランチでmainを強制上書きしません。
+復旧用ブランチは変更前のmainを指すだけのブランチで、公開には使用しません。復旧用ブランチでmainを強制上書きしません。また、「Automatically delete head branches」でPR元の作業ブランチが自動削除されても、`backup/`ブランチは消えずに残ります（作業ブランチ自体を戻したい場合もPR画面の「Restore branch」から復元できます）。
 
 Revertが競合する場合は、復旧用ブランチと現在のmainを比較し、今回の変更だけを打ち消す新しいコミットを作成します。
 
