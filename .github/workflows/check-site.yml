@@ -53,8 +53,7 @@ jobs:
         run: |
           log_file="${RUNNER_TEMP}/site-check.log"
           status=0
-          # Required baseline command: python3 -I scripts/check_site.py
-          python3 -I scripts/check_site_release.py >"${log_file}" 2>&1 || status=$?
+          python3 -I scripts/check_site.py >"${log_file}" 2>&1 || status=$?
 
           escape_command() {
             local value="$1"
@@ -88,7 +87,7 @@ jobs:
             echo
             echo "- Result: **${result}**"
             echo "- Commit: \`${GITHUB_SHA}\`"
-            echo "- Command: \`python3 -I scripts/check_site_release.py\`"
+            echo "- Command: \`python3 -I scripts/check_site.py\`"
             echo
             echo "### Output"
             sed 's/^/    /' "${log_file}"
