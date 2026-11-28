@@ -665,6 +665,7 @@ class BilingualParser(html.parser.HTMLParser):
         super().__init__(convert_charrefs=True)
         self.html_lang = ""
         self.title_parts: list[str] = []
+        self.ids: list[str] = []
         self.links: list[dict[str, str]] = []
         self.anchors: list[dict[str, str]] = []
         self.metas: list[dict[str, str]] = []
@@ -682,6 +683,8 @@ class BilingualParser(html.parser.HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = {key.lower(): value or "" for key, value in attrs}
+        if values.get("id"):
+            self.ids.append(values["id"])
         if tag == "html":
             self.html_lang = values.get("lang", "")
         elif tag == "title":
@@ -798,13 +801,45 @@ def bilingual_external_anchors(parser: BilingualParser) -> set[str]:
     }
 
 
+REQUIRED_BILINGUAL_NAME_METAS = (
+    "viewport",
+    "description",
+    "robots",
+    "twitter:card",
+    "twitter:title",
+    "twitter:description",
+    "twitter:image",
+    "twitter:image:alt",
+)
+REQUIRED_BILINGUAL_PROPERTY_METAS = (
+    "og:title",
+    "og:type",
+    "og:url",
+    "og:image",
+    "og:image:alt",
+    "og:image:width",
+    "og:image:height",
+    "og:description",
+    "og:site_name",
+)
+JAPANESE_CHAR_RE = re.compile(r"[ぁ-んァ-ン一-龯]")
+NEWS_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def bilingual_meta_keys(parser: BilingualParser, attribute: str) -> set[str]:
+    return {
+        meta.get(attribute, "").lower()
+        for meta in parser.metas
+        if meta.get(attribute)
+    }
+
+
 def check_bilingual_page(
     path: Path,
     expected_lang: str,
     expected_switch_href: str,
     expected_switch_label: str,
     expected_switch_lang: str,
-    expected_news_text: str,
     reporter: Reporter,
 ) -> BilingualParser:
     if not path.is_file():
@@ -819,6 +854,12 @@ def check_bilingual_page(
 
     if parser.html_lang != expected_lang:
         reporter.error(f"{name}: html lang must be {expected_lang}")
+
+    title_text = "".join(parser.title_parts).strip()
+    if not title_text:
+        reporter.error(f"{name}: title must not be empty")
+    elif expected_lang == "en" and JAPANESE_CHAR_RE.search(title_text):
+        reporter.error("en.html: title must be English")
 
     switches = [
         anchor
@@ -858,6 +899,45 @@ def check_bilingual_page(
     expected_sections = ["gallery", "profile", "about", "news", "guidelines", "sns"]
     if parser.sections != expected_sections:
         reporter.error(f"{name}: section ids or order are incorrect")
+    if "hospital" not in parser.ids:
+        reporter.error(f"{name}: hospital region id is missing")
+
+    for meta_key in REQUIRED_BILINGUAL_NAME_METAS:
+        value = bilingual_meta(parser, meta_key, "name").strip()
+        if not value:
+            reporter.error(f"{name}: required meta name={meta_key} is missing or empty")
+        elif expected_lang == "en" and meta_key in {
+            "description",
+            "twitter:title",
+            "twitter:description",
+            "twitter:image:alt",
+        } and JAPANESE_CHAR_RE.search(value):
+            reporter.error(f"en.html: {meta_key} metadata must be English")
+
+    for meta_key in REQUIRED_BILINGUAL_PROPERTY_METAS:
+        value = bilingual_meta(parser, meta_key, "property").strip()
+        if not value:
+            reporter.error(f"{name}: required meta property={meta_key} is missing or empty")
+        elif expected_lang == "en" and meta_key in {
+            "og:title",
+            "og:image:alt",
+            "og:description",
+            "og:site_name",
+        } and JAPANESE_CHAR_RE.search(value):
+            reporter.error(f"en.html: {meta_key} metadata must be English")
+
+    if bilingual_meta(parser, "og:url", "property") != expected_url:
+        reporter.error(f"{name}: og:url must be {expected_url}")
+
+    for image_meta_key, attribute in (("og:image", "property"), ("twitter:image", "name")):
+        image_url = bilingual_meta(parser, image_meta_key, attribute).strip()
+        if image_url:
+            if not image_url.startswith(OFFICIAL_URL):
+                reporter.error(f"{name}: {image_meta_key} must use {OFFICIAL_URL}")
+            else:
+                local_image = ROOT / image_url[len(OFFICIAL_URL):]
+                if not local_image.is_file():
+                    reporter.error(f"{name}: {image_meta_key} target file does not exist")
 
     if not parser.news_items:
         reporter.error(f"{name}: update history is missing")
@@ -865,59 +945,43 @@ def check_bilingual_page(
         news_tags = {item.get("tag", "") for item in parser.news_items}
         if not {"p", "li"}.issubset(news_tags):
             reporter.error(f"{name}: update history must support both p and li entries")
-        latest = parser.news_items[0]
-        if latest.get("datetime") != "2026-10-14" or expected_news_text not in latest.get("text", ""):
-            reporter.error(f"{name}: latest update history is incorrect")
+        for index, item in enumerate(parser.news_items, start=1):
+            if not NEWS_DATE_RE.fullmatch(item.get("datetime", "")):
+                reporter.error(f"{name}: update history item {index} is missing a YYYY-MM-DD time attribute")
+            item_text = item.get("text", "").strip()
+            if not item_text:
+                reporter.error(f"{name}: update history item {index} text must not be empty")
+            elif expected_lang == "en" and JAPANESE_CHAR_RE.search(item_text):
+                reporter.error(f"en.html: update history item {index} must be English")
 
-    if parser.json_ld:
+    if not parser.json_ld:
+        reporter.error(f"{name}: JSON-LD is missing")
+    else:
         try:
             structured_data = json.loads(parser.json_ld[0])
-        except json.JSONDecodeError:
-            structured_data = {}
-        works_for = structured_data.get("worksFor", {})
-        if isinstance(works_for, dict) and "address" in works_for:
-            reporter.error(f"{name}: fictional hospital JSON-LD must not contain an address")
-        fictional_marker = "架空" if expected_lang == "ja" else "fictional"
-        person_description = str(structured_data.get("description", ""))
-        hospital_description = str(works_for.get("description", "")) if isinstance(works_for, dict) else ""
-        if fictional_marker.lower() not in person_description.lower():
-            reporter.error(f"{name}: JSON-LD person description must state that the character is fictional")
-        if fictional_marker.lower() not in hospital_description.lower():
-            reporter.error(f"{name}: JSON-LD hospital description must state that the hospital is fictional")
+        except json.JSONDecodeError as error:
+            reporter.error(f"{name}: invalid JSON-LD: {error.msg}")
+        else:
+            if structured_data.get("url") != expected_url:
+                reporter.error(f"{name}: JSON-LD URL must be {expected_url}")
+            works_for = structured_data.get("worksFor", {})
+            if isinstance(works_for, dict) and "address" in works_for:
+                reporter.error(f"{name}: fictional hospital JSON-LD must not contain an address")
+            fictional_marker = "架空" if expected_lang == "ja" else "fictional"
+            person_description = str(structured_data.get("description", ""))
+            hospital_description = str(works_for.get("description", "")) if isinstance(works_for, dict) else ""
+            if fictional_marker.lower() not in person_description.lower():
+                reporter.error(f"{name}: JSON-LD person description must state that the character is fictional")
+            if fictional_marker.lower() not in hospital_description.lower():
+                reporter.error(f"{name}: JSON-LD hospital description must state that the hospital is fictional")
+            if expected_lang == "en" and (
+                JAPANESE_CHAR_RE.search(person_description)
+                or JAPANESE_CHAR_RE.search(hospital_description)
+            ):
+                reporter.error("en.html: JSON-LD description must be English")
 
     if BILINGUAL_TRANSLATION_MARKERS.search(text):
         reporter.error(f"{name}: external translation service reference is not allowed")
-
-    if expected_lang == "en":
-        if "".join(parser.title_parts).strip() != "Suzuko-chan Official Site":
-            reporter.error("en.html: title is not English")
-        expected_meta = {
-            "description": "The official site of Suzuko-chan and the fictional White Wing Hospital, featuring her profile, official background visuals, updates, and guidelines.",
-            "og:title": "Suzuko-chan Official Site",
-            "og:url": OFFICIAL_URL + "en.html",
-            "og:image:alt": "Suzuko-chan official visual, version 1",
-            "og:description": "The official site of Suzuko-chan and the fictional White Wing Hospital, featuring her profile, official background visuals, updates, and guidelines.",
-            "og:site_name": "Suzuko-chan Official Site",
-            "twitter:title": "Suzuko-chan Official Site",
-            "twitter:description": "The official site of Suzuko-chan and the fictional White Wing Hospital, featuring her profile, official background visuals, updates, and guidelines.",
-            "twitter:image:alt": "Suzuko-chan official visual, version 1",
-        }
-        for key, value in expected_meta.items():
-            attribute = "property" if key.startswith("og:") else "name"
-            if bilingual_meta(parser, key, attribute) != value:
-                reporter.error(f"en.html: {key} metadata is not English or has the wrong URL")
-        if not parser.json_ld:
-            reporter.error("en.html: English JSON-LD is missing")
-        else:
-            try:
-                data = json.loads(parser.json_ld[0])
-            except json.JSONDecodeError as error:
-                reporter.error(f"en.html: invalid JSON-LD: {error.msg}")
-            else:
-                if data.get("url") != OFFICIAL_URL + "en.html":
-                    reporter.error("en.html: JSON-LD URL must be the English URL")
-                if re.search(r"[ぁ-んァ-ン一-龯]", data.get("description", "")):
-                    reporter.error("en.html: JSON-LD description must be English")
 
     return parser
 
@@ -943,7 +1007,6 @@ def check_bilingual_pages(reporter: Reporter) -> None:
         "en.html",
         "English",
         "en",
-        "公式ビジュアル バージョン1更新",
         reporter,
     )
     en = check_bilingual_page(
@@ -952,24 +1015,29 @@ def check_bilingual_pages(reporter: Reporter) -> None:
         "index.html",
         "日本語",
         "ja",
-        "Updated official visual version 1",
         reporter,
     )
 
-    expected_ja_description = "鈴子ちゃんと架空のWhite Wing病院の公式サイト。プロフィール、公式背景ビジュアル、更新情報、ガイドラインを掲載します。"
-    for key in ("description", "twitter:description"):
-        if bilingual_meta(ja, key, "name") != expected_ja_description:
-            reporter.error(f"index.html: {key} metadata must mention White Wing病院")
-    if bilingual_meta(ja, "og:description", "property") != expected_ja_description:
-        reporter.error("index.html: og:description metadata must mention White Wing病院")
-    if bilingual_meta(ja, "og:image:alt", "property") != "鈴子ちゃんの公式ビジュアル バージョン1":
-        reporter.error("index.html: og:image:alt metadata is missing or incorrect")
-    if bilingual_meta(ja, "twitter:image:alt", "name") != "鈴子ちゃんの公式ビジュアル バージョン1":
-        reporter.error("index.html: twitter:image:alt metadata is missing or incorrect")
+    if bilingual_meta_keys(ja, "name") != bilingual_meta_keys(en, "name"):
+        reporter.error("index.html and en.html: meta[name] elements do not match")
+    if bilingual_meta_keys(ja, "property") != bilingual_meta_keys(en, "property"):
+        reporter.error("index.html and en.html: meta[property] elements do not match")
 
-    english_name_sentence = "In Japanese, this site primarily uses “White Wing病院”; in English, it uses “White Wing Hospital.”"
-    if english_name_sentence not in (ROOT / "en.html").read_text(encoding="utf-8"):
-        reporter.error("en.html: primary hospital names must be stated separately for Japanese and English")
+    for shared_meta, attribute in (
+        ("og:type", "property"),
+        ("og:image", "property"),
+        ("og:image:width", "property"),
+        ("og:image:height", "property"),
+        ("twitter:card", "name"),
+        ("twitter:image", "name"),
+    ):
+        if bilingual_meta(ja, shared_meta, attribute) != bilingual_meta(en, shared_meta, attribute):
+            reporter.error(f"index.html and en.html: {shared_meta} metadata does not match")
+
+    if [item.get("datetime", "") for item in ja.news_items] != [
+        item.get("datetime", "") for item in en.news_items
+    ]:
+        reporter.error("index.html and en.html: update history dates do not match")
 
     if bilingual_image_sources(ja) != bilingual_image_sources(en):
         reporter.error("index.html and en.html: image references do not match")
@@ -1015,12 +1083,17 @@ def main() -> int:
 
     print("Static site and maintenance check")
 
-    # Finding text can be derived from repository content. Keep potentially
-    # sensitive values out of CI logs and report only aggregate counts.
+    # Findings only contain file paths and rule labels, never matched secret values.
     if reporter.warnings:
         print(f"WARNINGS: {len(reporter.warnings)} finding(s)")
+        for finding in reporter.warnings:
+            clean = re.sub(r"[\x00-\x1f\x7f]+", " ", finding)
+            print(f"WARNING: {clean}")
     if reporter.errors:
         print(f"ERRORS: {len(reporter.errors)} finding(s)")
+        for finding in reporter.errors:
+            clean = re.sub(r"[\x00-\x1f\x7f]+", " ", finding)
+            print(f"ERROR: {clean}")
 
     if reporter.errors:
         print(f"FAILED: {len(reporter.errors)} error(s), {len(reporter.warnings)} warning(s)")

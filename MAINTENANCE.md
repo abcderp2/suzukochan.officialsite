@@ -70,13 +70,15 @@ https://abcderp2.github.io/suzukochan.officialsite/
 - `README.md`
 - `SECURITY.md`
 - `scripts/check_site.py`
+- `scripts/check_static_headers.py`
 - `scripts/security_audit.py`
+- `scripts/workflow_policy.py`
 - `.github/workflows/`
 - `.github/CODEOWNERS`
 - `.gitignore`
 - `.nojekyll`
 
-このサイトはHTML、CSS、画像だけで公開する静的サイトです。JavaScript、Node.js、npm、フレームワーク、ビルド処理、データベース、バックエンドは使用しません。画像の拡大表示もCSSの`:target`だけで動作します。Pythonを使う検査は標準ライブラリだけで動作します。
+このサイトはHTML、CSS、画像だけで公開する静的サイトです。JavaScript、Node.js、npm、フレームワーク、ビルド処理、データベース、バックエンドは使用しません。Pythonを使う検査は標準ライブラリだけで動作します。保守検査はローカルおよびGitHub Actions（`check-site.yml`、`security-audit.yml`、`live-site-check.yml`）とも `python3 -I scripts/check_site.py` を直接実行する運用に一本化しています。
 
 ### 画像のプライバシー保護
 
@@ -88,18 +90,15 @@ JPEG、PNG、WebPに対応しています。`scripts/check_site.py`はJPEG、PNG
 
 ### White Wing病院の公式背景ビジュアル
 
-公開場所とファイル名は次のとおりです。
+公開する病院ビジュアルは外観ビジュアル1点のみとし、院内画像は公開しません。公開場所とファイル名は次のとおりです。
 
 - `assets/images/white-wing-hospital/01_whitewing_hospital_exterior.webp`
-- `assets/images/white-wing-hospital/02_whitewing_hospital_lobby.webp`
-- `assets/images/white-wing-hospital/03_whitewing_hospital_corridor.webp`
-- `assets/images/white-wing-hospital/04_whitewing_hospital_exam_room.webp`
 
 画像はWebPを維持します。差し替える場合は、メタデータクリーナーで処理した画像だけを使用し、同じファイル名で置き換えるか、HTML、README、保守資料の参照を同時に更新します。
 
 `index.html`と`en.html`は同じ画像を同じ順序で参照します。画像の実寸が変わった場合は、両方のHTMLにある`width`と`height`も実寸へ更新します。サムネイルは`object-fit: contain`で全体を表示するため、縦横比の違う画像を自動的に切り抜きません。
 
-PCでは2列、幅700px以下では1列です。画像を押すと同じページ上へCSSだけで拡大表示します。拡大画像は完全なモーダルダイアログとは宣言せず、ページ内の名前付き領域として扱います。キーボードではサムネイルをEnterで開き、Tabで直後の閉じるリンクへ移動し、Enterで同じサムネイルへ戻ります。背景のタップでも同じサムネイルへ戻ります。外部スクリプト、JavaScriptライブラリ、画像CDNを追加しません。
+外観ビジュアル1点を1列でレスポンシブに表示し、CSSの`:target`による拡大表示機能は設けていません。外部スクリプト、JavaScriptライブラリ、画像CDNを追加しません。
 
 公式名称は「White Wing Hospital」「ホワイトウィング病院」「White Wing病院」の3表記で、主に「White Wing病院」を使用します。青い翼と白い翼はどちらも公式シンボルです。公式背景ビジュアルには、公開ページの鈴子ちゃん利用ガイドラインと同じ条件を適用します。
 
@@ -220,7 +219,7 @@ AIがGitHubへ直接反映できない場合は、最新のmainから作業ブ�
 - Files changedが依頼したファイルだけになっている
 - 画像、CSS、公開本文を変更しない依頼では、それらが差分に含まれていない
 - 画像変更ではメタデータ、容量、形式、実寸とHTMLの`width`、`height`を確認している
-- White Wing病院の画像はPCで2列、狭い画面で1列になり、拡大表示と閉じる操作が動く
+- White Wing病院は外観ビジュアル1点のみ（`01_whitewing_hospital_exterior.webp`）がレスポンシブに表示され、横スクロールやはみ出しがない
 - ロゴ変更では公式配布元、縦横比、背景とのコントラストを確認している
 - ChecksまたはActionsが成功している
 - 追加課金、外部依存、認証情報が差分に含まれていない
@@ -240,14 +239,18 @@ https://abcderp2.github.io/suzukochan.officialsite/not-found-check
 
 ## 12. 検査
 
-標準検査
+標準検査（ローカルおよびGitHub Actionsとも `python3 -I scripts/check_site.py` の直接実行に一本化）
 
 ```bash
 python3 -I scripts/check_site.py
+python3 -I scripts/workflow_policy.py
+python3 -I scripts/check_static_headers.py
 python3 -I scripts/security_audit.py --history
 ```
 
 `-I`はPythonを隔離モードで実行し、利用者環境の設定や追加パッケージの影響を減らします。
+
+`index.html`または`en.html`内の`<script type="application/ld+json">`を変更した際は、同じファイルの`<meta http-equiv="Content-Security-Policy" ...>`内`script-src`の`'sha256-...'`ハッシュ値を、JSON-LDスクリプト内容から計算した正しい値へ同期してください。`python3 -I scripts/check_site.py`がJSON-LDの内容とCSPハッシュを動的に照合し、不一致があればエラーを出力します。
 
 検査スクリプトは読み取り専用です。ファイルの自動修正、コミット、プッシュ、マージを行いません。エラーが一件でもあれば終了コード1を返し、mainへ反映しません。
 
@@ -269,7 +272,8 @@ python3 -m http.server 8000
 - White Wing病院の公式名称3種、主表記、翼の色、画像利用条件が依頼内容と一致している
 - 画像の形式、容量、メタデータ、実寸、alt、遅延読み込みが適切である
 - PC、タブレット、スマートフォンで横スクロール、重なり、画像のはみ出しがない
-- キーボードでサムネイルと閉じるリンクへ移動できる
+- キーボードでナビゲーションリンク、言語切り替え、各種リンクへ移動できる
+- JSON-LDを変更した場合は同じファイルのCSP `script-src` ハッシュ（`sha256`）を同期している
 - 有料サービス、外部API、外部依存を追加していない
 - 認証情報が含まれていない
 - `python3 -I scripts/check_site.py`が成功している
@@ -283,8 +287,7 @@ python3 -m http.server 8000
 - トップページと英語ページが表示される
 - CSSと全画像が表示される
 - White Wing病院が鈴子ちゃんについてと更新情報の間にある
-- PCで2列、スマートフォンで1列になる
-- 4枚すべての拡大表示、閉じるリンク、背景タップが動く
+- White Wing病院は外観ビジュアル1点のみ（`01_whitewing_hospital_exterior.webp`）が表示され、PC・スマートフォンとも崩れない
 - ページ内リンクと外部リンクが動作する
 - スマートフォン幅で横スクロール、重なり、画像のはみ出しがない
 - 存在しないURLで404ページが表示される
