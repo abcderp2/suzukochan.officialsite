@@ -19,7 +19,7 @@ mainブランチの必須ステータス検査`check`は、上記4つを同じ�
 
 `workflow_policy.py`は、リポジトリ内のGitHub Actionsについて、権限が`contents: read`だけであること、外部Actionや再利用ワークフローを使わないこと、秘密情報や暗黙の`GITHUB_TOKEN`を参照しないこと、`pull_request_target`などの高リスクなトリガーを使わないこと、`run`内へGitHub式を直接展開しないこと、厳格なbash設定とタイムアウトが維持されていることを検査します。
 
-`check_static_headers.py`は、GitHub Pagesの静的HTMLで実効性のない`http-equiv="Permissions-Policy"`が再追加されていないことを確認します。
+`check_static_headers.py`は、GitHub Pagesの静的HTMLで実効性のない`http-equiv`指定（`Permissions-Policy`、`Feature-Policy`、`X-Frame-Options`、`Strict-Transport-Security`、`X-Content-Type-Options`、`Referrer-Policy`、`Cross-Origin-Opener-Policy`、`Cross-Origin-Embedder-Policy`、`Cross-Origin-Resource-Policy`）が追加されていないことを確認します。CSPディレクティブ自体の検証は`scripts/check_site.py`に一本化しています。
 
 `security_audit.py`は、現在のファイルと取得済みのGit履歴を調べ、OpenAI、GitHub、AWS、Google、Slack、npm、Stripeなどの既知の認証情報形式、秘密鍵、認証情報らしい代入、危険なファイル名を検出します。検出時は値を表示せず、種類、場所、照合用の短いハッシュだけを出力します。
 
@@ -27,9 +27,11 @@ mainブランチの必須ステータス検査`check`は、上記4つを同じ�
 
 ## 静的ホスティング上の制約
 
-GitHub Pagesの静的ファイルだけでは、任意のHTTPレスポンスヘッダーを自由に設定できません。Content Security Policyはmeta要素で適用可能な指示だけをHTMLで維持しますが、Permissions-Policyを`http-equiv` metaで代替できるものとして扱いません。
+GitHub Pagesの静的ファイルだけでは、任意のHTTPレスポンスヘッダーを自由に設定できません。Content Security Policyはmeta要素で適用可能な指示だけをHTMLで維持しますが、仕様上`<meta http-equiv="Content-Security-Policy">`では`frame-ancestors`、`report-uri`、`report-to`、`sandbox`などのディレクティブがブラウザに無視されるため、HTML側へ誤って追加しません（`scripts/check_site.py`でも禁止しています）。
 
-現在のサイトはカメラ、マイク、位置情報、決済、USBなどの端末APIを使用しません。これらを将来追加する場合や、HTTPレスポンスヘッダーによる防御が必要になる場合は、ヘッダーを設定できる配信環境を先に検討します。効いていないヘッダー相当のmeta要素を防御として表示しません。
+同様に、`Permissions-Policy`、`X-Frame-Options`、`Strict-Transport-Security`、`X-Content-Type-Options`、`Referrer-Policy`（注: Referrer制御にはHTML標準の`<meta name="referrer" content="no-referrer">`を使用しており、`http-equiv="Referrer-Policy"`は無効）等のHTTPレスポンスヘッダーも`<meta http-equiv>`で代替できないため追加しません（`scripts/check_static_headers.py`で検出します）。
+
+現在のサイトはカメラ、マイク、位置情報、決済、USBなどの端末APIを使用しません。これらを将来追加する場合や、HTTPレスポンスヘッダー（`frame-ancestors`等を含む）による防御が必要になる場合は、ヘッダーを設定できる配信環境を先に検討します。効いていないヘッダー相当のmeta要素を防御として表示しません。
 
 ## 誤って秘密情報を公開した場合
 
@@ -52,6 +54,7 @@ GitHub Pagesの静的ファイルだけでは、任意のHTTPレスポンスヘ�
 ## 保守時の原則
 
 - 変更は専用ブランチとPull Requestにまとめます。
+- ワークフロー（`check-site.yml`、`security-audit.yml`）の`pull_request`チェックアウトは、外部フォークからのPRを想定せず同一リポジトリ内のブランチからのPRを前提としています。
 - Actionsの権限は`contents: read`だけを使用します。
 - 外部Actionと再利用ワークフローを追加せず、必要な処理はリポジトリ内のコードとrunner標準機能で実行します。
 - GitHub式は`run`へ直接埋め込まず、必要な値は`env`経由でシェルへ渡します。
