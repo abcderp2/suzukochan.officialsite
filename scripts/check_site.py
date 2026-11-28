@@ -48,7 +48,7 @@ REQUIRED_CSP = {
     "worker-src": {"'none'"},
 }
 
-FORBIDDEN_CSP_TOKENS = {
+DISALLOWED_CSP_VALUES = {
     "*",
     "'unsafe-eval'",
     "'unsafe-inline'",
@@ -58,7 +58,7 @@ FORBIDDEN_CSP_TOKENS = {
     "https:",
 }
 
-SECRET_PATTERNS = (
+DISALLOWED_TEXT_PATTERNS = (
     ("private key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----")),
     ("GitHub token", re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b")),
     ("GitHub fine-grained token", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
@@ -277,11 +277,11 @@ def check_csp(path: Path, parser: SiteParser, text: str, reporter: Reporter) -> 
     if "upgrade-insecure-requests" not in policy:
         reporter.error(f"{name}: CSP upgrade-insecure-requests is required")
 
-    for directive, tokens in policy.items():
-        forbidden = tokens & FORBIDDEN_CSP_TOKENS
-        if forbidden:
+    for directive, directive_values in policy.items():
+        disallowed = directive_values & DISALLOWED_CSP_VALUES
+        if disallowed:
             reporter.error(
-                f"{name}: CSP {directive} contains forbidden token(s): {' '.join(sorted(forbidden))}"
+                f"{name}: CSP {directive} contains forbidden token(s): {' '.join(sorted(disallowed))}"
             )
 
     lowered = text.lower()
@@ -546,9 +546,9 @@ def check_secrets(reporter: Reporter) -> None:
         except UnicodeDecodeError:
             reporter.error(f"{relative(path)}: expected text file is not valid UTF-8")
             continue
-        for label, pattern in SECRET_PATTERNS:
+        for rule_name, pattern in DISALLOWED_TEXT_PATTERNS:
             if pattern.search(text):
-                reporter.error(f"{relative(path)}: possible {label}")
+                reporter.error(f"{relative(path)}: possible {rule_name}")
 
 
 def check_workflows(reporter: Reporter) -> None:
@@ -902,42 +902,42 @@ def check_bilingual_page(
     if "hospital" not in parser.ids:
         reporter.error(f"{name}: hospital region id is missing")
 
-    for meta_key in REQUIRED_BILINGUAL_NAME_METAS:
-        value = bilingual_meta(parser, meta_key, "name").strip()
+    for meta_name in REQUIRED_BILINGUAL_NAME_METAS:
+        value = bilingual_meta(parser, meta_name, "name").strip()
         if not value:
-            reporter.error(f"{name}: required meta name={meta_key} is missing or empty")
-        elif expected_lang == "en" and meta_key in {
+            reporter.error(f"{name}: required meta name={meta_name} is missing or empty")
+        elif expected_lang == "en" and meta_name in {
             "description",
             "twitter:title",
             "twitter:description",
             "twitter:image:alt",
         } and JAPANESE_CHAR_RE.search(value):
-            reporter.error(f"en.html: {meta_key} metadata must be English")
+            reporter.error(f"en.html: {meta_name} metadata must be English")
 
-    for meta_key in REQUIRED_BILINGUAL_PROPERTY_METAS:
-        value = bilingual_meta(parser, meta_key, "property").strip()
+    for meta_prop in REQUIRED_BILINGUAL_PROPERTY_METAS:
+        value = bilingual_meta(parser, meta_prop, "property").strip()
         if not value:
-            reporter.error(f"{name}: required meta property={meta_key} is missing or empty")
-        elif expected_lang == "en" and meta_key in {
+            reporter.error(f"{name}: required meta property={meta_prop} is missing or empty")
+        elif expected_lang == "en" and meta_prop in {
             "og:title",
             "og:image:alt",
             "og:description",
             "og:site_name",
         } and JAPANESE_CHAR_RE.search(value):
-            reporter.error(f"en.html: {meta_key} metadata must be English")
+            reporter.error(f"en.html: {meta_prop} metadata must be English")
 
     if bilingual_meta(parser, "og:url", "property") != expected_url:
         reporter.error(f"{name}: og:url must be {expected_url}")
 
-    for image_meta_key, attribute in (("og:image", "property"), ("twitter:image", "name")):
-        image_url = bilingual_meta(parser, image_meta_key, attribute).strip()
+    for image_meta, attribute in (("og:image", "property"), ("twitter:image", "name")):
+        image_url = bilingual_meta(parser, image_meta, attribute).strip()
         if image_url:
             if not image_url.startswith(OFFICIAL_URL):
-                reporter.error(f"{name}: {image_meta_key} must use {OFFICIAL_URL}")
+                reporter.error(f"{name}: {image_meta} must use {OFFICIAL_URL}")
             else:
                 local_image = ROOT / image_url[len(OFFICIAL_URL):]
                 if not local_image.is_file():
-                    reporter.error(f"{name}: {image_meta_key} target file does not exist")
+                    reporter.error(f"{name}: {image_meta} target file does not exist")
 
     if not parser.news_items:
         reporter.error(f"{name}: update history is missing")
